@@ -1,5 +1,5 @@
 # Builds this checkout and installs it for the current Windows user.
-function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
+function Install-HerdrAppFiles($Binary, $Icon, $Destination, [string[]]$AdditionalFiles = @()) {
     $ErrorActionPreference = "Stop"
     $Destination = [IO.Path]::GetFullPath($Destination)
     $stage = "$Destination.install-$([guid]::NewGuid().ToString('N'))"
@@ -9,6 +9,9 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         Copy-Item -LiteralPath $Binary -Destination "$stage\herdr-app.exe"
         Copy-Item -LiteralPath $Icon -Destination "$stage\herdr-app.svg"
+        foreach ($file in $AdditionalFiles) {
+            Copy-Item -LiteralPath $file -Destination $stage
+        }
         # Renaming the folder leaves an already running app alive.
         if (Test-Path -LiteralPath $Destination) {
             Rename-Item -LiteralPath $Destination -NewName (Split-Path $backup -Leaf)

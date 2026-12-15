@@ -17,9 +17,12 @@ try {
     Assert ((Get-Content "$destination\herdr-app.exe") -eq "first build") "First install lost the binary"
     Assert ((Get-Content "$destination\herdr-app.svg") -eq "icon") "First install lost the icon"
 
+    $notice = Join-Path $tmp 'THIRD-PARTY-NOTICES'
+    Set-Content -LiteralPath $notice -Value 'release notices'
     Set-Content -LiteralPath $binary -Value "new build"
-    Install-HerdrAppFiles $binary $icon $destination
+    Install-HerdrAppFiles $binary $icon $destination -AdditionalFiles @($notice)
     Assert ((Get-Content "$destination\herdr-app.exe") -eq "new build") "Replacement kept the old binary"
+    Assert ((Get-Content "$destination\THIRD-PARTY-NOTICES") -eq 'release notices') 'Replacement lost release notices'
     Assert ((Get-ChildItem (Split-Path $destination)).Count -eq 1) "Replacement left temporary files"
 
     # Fail the promotion, then the rollback too, using real moves otherwise.
