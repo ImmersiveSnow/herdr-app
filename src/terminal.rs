@@ -1,6 +1,7 @@
 //! A pane showing one core terminal: bytes in from the core, frames drawn
 //! with GPUI, keys and mouse encoded by libghostty-vt and sent back.
 
+mod cursor_trail;
 mod drag_paths;
 
 use crate::hc::{Core, Stream};
@@ -181,6 +182,8 @@ struct Grid {
     /// The cursor's cell in window coordinates, from the last paint: where the
     /// input method puts its candidate window.
     cursor_at: Option<Bounds<Pixels>>,
+    cursor_trail: cursor_trail::Trail,
+    cursor_trail_view: Option<(Bounds<Pixels>, Size<Pixels>, bool)>,
     /// The scroll thumb's grabbable lane from the last paint, in window
     /// coordinates (wider than the few px drawn).
     thumb: Option<Bounds<Pixels>>,
@@ -438,6 +441,8 @@ impl TerminalView {
                 link_spans: Vec::new(),
                 marked: None,
                 cursor_at: None,
+                cursor_trail: cursor_trail::Trail::default(),
+                cursor_trail_view: None,
                 thumb: None,
                 track: None,
                 painted: Vec::new(),
@@ -2857,7 +2862,7 @@ fn paint_size_hatch(pane: Bounds<Pixels>, content: Bounds<Pixels>, window: &mut 
     }
 }
 
-fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, frame: Option<vt::Frame>, window: &mut Window, cx: &mut App) {
+fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, trail_input: Option<Instant>, frame: Option<vt::Frame>, window: &mut Window, cx: &mut App) {
     #[derive(PartialEq)]
     enum ImageLayer {
         BelowBackground,
@@ -3109,6 +3114,22 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
 
     paint_images(ImageLayer::AboveText, window);
 
+    let sb = grid.borrow().vt.scrollbar();
+    let settings = crate::settings::get();
+    let trail_view = (settings.cursor_trail == crate::settings::CursorTrail::All
+        && focused && !cx.reduce_motion()
+        && (frame.alt_screen || sb.offset.saturating_add(sb.len) >= sb.total)
+        && marked.as_ref().is_none_or(String::is_empty)
+        && frame.cursor.is_some_and(|cursor| cursor.shape != CursorShape::Hollow))
+        .then_some((bounds, cell, frame.alt_screen));
+    {
+        let mut g = grid.borrow_mut();
+        if g.cursor_trail_view != trail_view {
+            g.cursor_trail = cursor_trail::Trail::default();
+            g.cursor_trail_view = trail_view;
+        }
+    }
+
     if let Some(cur) = frame.cursor {
         let (x, y) = (cur.x as usize, cur.y as usize);
         // The cursor stays on its logical cell, wherever that shows.
@@ -3121,9 +3142,42 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         let w = cell.width * if wide { 2.0 } else { 1.0 };
         let color = hsla(cur.color);
         let p = at(x, y);
+        let cursor_bounds = snap_box(match (focused, cur.shape) {
+            (true, CursorShape::Bar) => Bounds::new(p, size(px(2.0), cell.height)),
+            (true, CursorShape::Underline) => Bounds::new(p + point(px(0.0), cell.height - px(2.0)), size(w, px(2.0))),
+            _ => Bounds::new(p, size(w, cell.height)),
+        });
+        if trail_view.is_some() {
+            let (left, right) = (f32::from(cursor_bounds.left()), f32::from(cursor_bounds.right()));
+            let (top, bottom) = (f32::from(cursor_bounds.top()), f32::from(cursor_bounds.bottom()));
+            let now = Instant::now();
+            let animate = trail_input.is_some_and(|input| now.saturating_duration_since(input) <= Duration::from_millis(300));
+            let minimum = f32::from(settings.cursor_trail_min_cells);
+            let tail = grid.borrow_mut().cursor_trail.sample(
+                [(left, top), (right, top), (right, bottom), (left, bottom)],
+                now,
+                animate,
+                (minimum * f32::from(cell.width), minimum * f32::from(cell.height)),
+                Duration::from_millis(u64::from(settings.cursor_trail_duration_ms)),
+            );
+            if let Some(corners) = tail {
+                let outline = cursor_trail::outline(corners);
+                if outline.len() >= 3 {
+                    let points = outline.into_iter().map(|(x, y)| point(px(x), px(y))).collect::<Vec<_>>();
+                    let mut path = PathBuilder::fill();
+                    path.add_polygon(&points, true);
+                    if let Ok(path) = path.build() {
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            window.paint_path(path, color.opacity(0.75));
+                        });
+                    }
+                }
+                window.request_animation_frame();
+            }
+        }
         match (focused, cur.shape) {
             (true, CursorShape::Block) => {
-                window.paint_quad(fill(snap_box(Bounds::new(p, size(w, cell.height))), color));
+                window.paint_quad(fill(cursor_bounds, color));
                 if let Some(c) = row.and_then(|r| r.get(x)).filter(|c| !c.text.is_empty()) {
                     let run = TextRun {
                         len: c.text.len(),
@@ -3137,12 +3191,8 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
                     paint_cell_text(&line, p, metrics, window, cx);
                 }
             }
-            (true, CursorShape::Bar) => window.paint_quad(fill(snap_box(Bounds::new(p, size(px(2.0), cell.height))), color)),
-            (true, CursorShape::Underline) => window.paint_quad(fill(
-                snap_box(Bounds::new(p + point(px(0.0), cell.height - px(2.0)), size(w, px(2.0)))),
-                color,
-            )),
-            _ => window.paint_quad(outline(snap_box(Bounds::new(p, size(w, cell.height))), color, BorderStyle::Solid)),
+            (true, CursorShape::Bar | CursorShape::Underline) => window.paint_quad(fill(cursor_bounds, color)),
+            _ => window.paint_quad(outline(cursor_bounds, color, BorderStyle::Solid)),
         }
     }
     // What an input method is composing, at the cursor (hidden or not):
@@ -3171,9 +3221,8 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         // As in Herdr, hide on the alternate screen and below five columns.
         g.thumb = None;
         g.track = None;
-        let sb = g.vt.scrollbar();
         let track = f32::from(cell.height) * f32::from(g.vt.rows);
-        if crate::settings::get().pane_scrollbars
+        if settings.pane_scrollbars
             && !g.vt.alt_screen()
             && g.vt.cols > 4
             && let Some((top, len)) = scrollbar_thumb(sb.total, sb.offset, sb.len, track, f32::from(cell.height))
@@ -3296,6 +3345,7 @@ impl Render for TerminalView {
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
+        let trail_input = if terminal_focused { self.typed_at.get() } else { None };
         let fit_view = cx.entity().downgrade();
         let selection_view = fit_view.clone();
         let (input_focus, input_view) = (self.focus.clone(), cx.entity());
@@ -3447,7 +3497,7 @@ impl Render for TerminalView {
                     },
                     move |bounds, (frame, content, foreign), window, cx| {
                         window.with_content_mask(Some(ContentMask { bounds: content }), |window| {
-                            paint_grid(content, &grid_paint, focused, frame, window, cx);
+                            paint_grid(content, &grid_paint, focused, trail_input, frame, window, cx);
                         });
                         if foreign {
                             paint_size_hatch(bounds, content, window);
@@ -4963,7 +5013,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let grid = self.0.clone();
                 canvas(|_, _, _| {}, move |bounds, _, window, cx| {
-                    paint_grid(bounds, &grid, false, None, window, cx);
+                    paint_grid(bounds, &grid, false, None, None, window, cx);
                 }).size_full()
             }
         }

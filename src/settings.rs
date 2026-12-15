@@ -412,6 +412,12 @@ pub struct Person {
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
+    /// Animate the cursor inside the focused terminal pane.
+    pub cursor_trail: CursorTrail,
+    /// How quickly the trailing corners catch up, in milliseconds.
+    pub cursor_trail_duration_ms: u32,
+    /// Minimum terminal-cell movement ignored by the trail (0 includes typing).
+    pub cursor_trail_min_cells: u16,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
@@ -477,6 +483,14 @@ impl OptionAsAlt {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorTrail {
+    #[default]
+    Off,
+    All,
+}
+
 fn is_true(b: &bool) -> bool {
     *b
 }
@@ -502,6 +516,9 @@ impl Default for Person {
             clipboard_write: true,
             copy_on_select: true,
             pane_scrollbars: true,
+            cursor_trail: CursorTrail::Off,
+            cursor_trail_duration_ms: 120,
+            cursor_trail_min_cells: 0,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
@@ -547,6 +564,9 @@ pub struct Settings {
     pub colors: BTreeMap<String, String>,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     pub pane_scrollbars: bool,
+    pub cursor_trail: CursorTrail,
+    pub cursor_trail_duration_ms: u32,
+    pub cursor_trail_min_cells: u16,
     /// Space between a terminal's edge and its text, in px: [x, y].
     pub terminal_padding: [f32; 2],
     /// 0..1: below 1, what's behind a terminal shows through.
@@ -600,6 +620,9 @@ impl Default for Settings {
             dark: true,
             colors: BTreeMap::new(),
             pane_scrollbars: true,
+            cursor_trail: CursorTrail::Off,
+            cursor_trail_duration_ms: 120,
+            cursor_trail_min_cells: 0,
             terminal_padding: [10.0, 6.0],
             terminal_opacity: 1.0,
             clipboard_write: true,
@@ -646,6 +669,9 @@ impl Settings {
             dark,
             colors,
             pane_scrollbars: person.pane_scrollbars,
+            cursor_trail: person.cursor_trail,
+            cursor_trail_duration_ms: person.cursor_trail_duration_ms.clamp(50, 1000),
+            cursor_trail_min_cells: person.cursor_trail_min_cells.min(50),
             terminal_padding: look.terminal_padding.unwrap_or(d.terminal_padding),
             terminal_opacity: look.terminal_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             sounds: person.sounds.clone(),

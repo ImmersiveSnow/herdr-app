@@ -669,7 +669,12 @@ export default class Settings extends View {
         this.row(t, "Dark", null, this.themePicker(t, false)),
         this.row(t, "Light", null, this.themePicker(t, true)),
       ], "For the layout you're in: each layout keeps its own light and dark theme."))
-      .child(this.group(t, "Size and fonts", typography));
+      .child(this.group(t, "Size and fonts", typography))
+      .child(this.group(t, "Terminal cursor", [
+        this.row(t, "Cursor trail", "Show a short trail as the focused terminal cursor moves while you type.",
+          this.toggle(t, "st-cursor-trail", this.person.cursor_trail === "all", (_e, cx) =>
+            this.change((p) => { p.cursor_trail = p.cursor_trail === "all" ? "off" : "all"; }, cx))),
+      ]));
   }
 
   keyboard(t) {

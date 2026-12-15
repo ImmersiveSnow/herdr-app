@@ -1061,6 +1061,14 @@ What's about the user, never a look:
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
   drags to move through it.
+- `cursor_trail`: `"off"` (default) or `"all"`. In the focused terminal pane,
+  `"all"` animates visible cursor movement shortly after input. The trail uses
+  the terminal cursor's color. It rests when input stops and clears on a change
+  of focus or viewport, during input-method composition, or with Reduce Motion.
+  Toggle it in Settings → Look → Terminal cursor.
+- `cursor_trail_duration_ms`: how fast the tail catches up, 50 to 1000 ms
+  (default `120`). `cursor_trail_min_cells`: how many columns or rows a move can
+  cover and still be ignored, from 0 to 50 (default `0`, includes a single cell).
 - `telemetry`: `false` stops anonymous usage data and deletes what wasn't
   sent (on when absent; Settings → Privacy shows each report word for
   word, and `telemetry()` in mods). Once a day the app sends counts:

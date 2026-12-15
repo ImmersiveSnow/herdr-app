@@ -111,6 +111,7 @@ const values: Record<string, any> = {
     commands.push(cmd);
     if (cmd === "layout.switch") shown.name = args.name;
   },
+  settings: () => ({ zoom: 1, font_size: 14, font_weight: 500 }),
   layoutOptions: () => ({}),
   unavailableLayoutOptions: () => unavailable,
   shared: () => shown.name,
@@ -134,7 +135,7 @@ const values: Record<string, any> = {
 };
 const names = [...source.matchAll(/^import \{([^}]*)\}/gm)].flatMap(m => m[1].split(",").map(n => n.trim()));
 const args = names.map(name => values[name] ?? (() => undefined));
-const Settings = new Function(...names, source.replace(/^import .*;\n/gm, "").replace("export default class Settings", "return class Settings"))(...args);
+const Settings = new Function(...names, source.replace(/^import .*;\r?\n/gm, "").replace("export default class Settings", "return class Settings"))(...args);
 
 function settled(invoke: (cx: unknown) => void) {
   return new Promise<void>((done) => {
@@ -178,6 +179,24 @@ test("a change writes settings.json, keeping what else it holds", async () => {
   expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15, wsl: "Ubuntu" });
   expect(view.person).toEqual({ font_size: 15, wsl: "Ubuntu" });
   expect(toasts).toEqual([]);
+});
+
+test("the cursor trail switch changes only cursor_trail and follows the saved value", async () => {
+  resetDisk('{"cursor_trail_duration_ms":150}');
+  const view = new Settings();
+  view.person = {};
+  view.layoutPicker = view.appearancePicker = view.themePicker = view.fontButton = makeElement;
+  record = true;
+  try {
+    const action = control(view.look({}, {}), "st-cursor-trail")?.click;
+    expect(action).toBeFunction();
+    for (const mode of ["all", "off"]) {
+      await settled((cx) => action!(null, cx));
+      expect(JSON.parse(disk.raw!)).toEqual({ cursor_trail_duration_ms: 150, cursor_trail: mode });
+    }
+  } finally {
+    record = false;
+  }
 });
 
 type Choice = (value: string, cx: unknown) => void;
