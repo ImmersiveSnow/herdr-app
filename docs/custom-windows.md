@@ -1,5 +1,23 @@
 # Custom Herdr updates on Windows
 
+## GitHub Actions and the desktop notification
+
+Install `.github/workflows/custom-windows.yml` on the default branch of `ImmersiveSnow/herdr-app`. Keep the build sources and tests on `custom/windows`. GitHub schedules run on the default branch. Enable Actions and the repository option allowing Actions to create pull requests. The workflow uses the built-in token and never approves reviews.
+
+Custom Windows runs every six hours or on manual dispatch. It checks the upstream stable feed and skips a published `custom-windows-vX.Y.Z` tag. For a new upstream commit it opens a PR from `sync/windows-vX.Y.Z` to `custom/windows`. Resolve conflicts on the sync branch by merging `custom/windows` into it, then rerun the workflow from the default branch. Check the Actions summary for the PR link. Changes to upstream workflows may require manual intervention if GitHub restricts the built-in token. When the stable tag is already included, it builds the branch directly.
+
+The Windows job uses read-only repository access. The publish job merges the tested PR, verifies the Git tree and publishes an unsigned x64 ZIP. The GitHub release asset digest checks download integrity. The fork and its maintainers are trusted. Check Actions for failed jobs. Restart the entire workflow after fixing a failure. A published version is never automatically replaced.
+
+After the first release, put `scripts/custom-update/{main.js,mod.json}` and `scripts/{install-custom-release.ps1,custom-windows-common.ps1,install-windows.ps1}` together in `~/.config/herdr-app/mods/custom-update/`. Add the following entry once to the personal layout's root `floating` array.
+
+```json
+{ "id": "custom-update", "content": { "mod": "custom-update" }, "edge": "bottom", "align": "end" }
+```
+
+Use the command palette entry `检查定制版更新` to check again after dismissing a version. The button runs `install-custom-release.ps1` in a local Windows terminal. It verifies the selected version, SHA-256 and package contents, backs up the app, then swaps the desktop files. This path needs no source checkout. Reopen Herdr App to use the new files. `-Check` only queries versions and `-Reinstall` allows an explicit same-version install.
+
+## Local build fallback
+
 Run from the `custom/windows` branch of your Herdr App fork. The `upstream`
 remote should point to `https://github.com/herdrdev/herdr-app.git`. Keep personal
 changes in separate commits on this branch.

@@ -1,0 +1,153 @@
+name: Custom Windows
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: custom-windows
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ImmersiveSnow/herdr-app
+  BASE: custom/windows
+
+jobs:
+  prepare:
+    if: github.repository == 'ImmersiveSnow/herdr-app' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      pr: ${{ steps.plan.outputs.pr }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(curl -fsS --retry 3 https://releases.herdr.dev/app/latest.json | jq -er 'select(.targets["windows-x86_64"]) | .version')
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag=custom-windows-v$version
+          releases=$(gh api "repos/$GH_REPO/releases?per_page=100")
+          if jq -e --arg tag "$tag" 'any(.[]; .tag_name==$tag and (.draft|not) and (.prerelease|not))' <<< "$releases" >/dev/null; then exit 0; fi
+          base=$(gh api "repos/$GH_REPO/commits/$BASE" --jq .sha)
+          stable=$(gh api "repos/herdrdev/herdr-app/commits/v$version" --jq .sha)
+          candidate=$base
+          pr=0
+          head=$base
+          ancestor=$(gh api "repos/$GH_REPO/compare/$stable...$base" --jq .merge_base_commit.sha)
+          if [[ $ancestor != "$stable" ]]; then
+            branch=sync/windows-v$version
+            if ! gh api "repos/$GH_REPO/git/ref/heads/$branch" >/dev/null 2>&1; then
+              gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$stable" >/dev/null
+            fi
+            pr=$(gh pr list --base "$BASE" --head "$branch" --state open --json number,isCrossRepository --jq '[.[]|select(.isCrossRepository==false)][0].number // empty')
+            if [[ -z $pr ]]; then
+              url=$(gh pr create --base "$BASE" --head "$branch" --title "Sync Windows with v$version" --body "Build and test before merging. Resolve conflicts on $branch, then rerun Custom Windows.")
+              pr=${url##*/}
+            fi
+            [[ $pr =~ ^[1-9][0-9]*$ ]]
+            echo "https://github.com/$GH_REPO/pull/$pr" >> "$GITHUB_STEP_SUMMARY"
+            for i in {1..10}; do
+              info=$(gh api "repos/$GH_REPO/pulls/$pr")
+              if jq -e '.mergeable != null' <<< "$info" >/dev/null; then break; fi
+              sleep 3
+            done
+            jq -e --arg repo "$GH_REPO" --arg branch "$branch" --arg base "$base" '.mergeable and .state=="open" and .head.repo.full_name==$repo and .head.ref==$branch and .base.sha==$base and .base.ref==env.BASE' <<< "$info" >/dev/null || { echo "::error::Check conflicts or changed base in PR #$pr"; exit 1; }
+            head=$(jq -er .head.sha <<< "$info")
+            candidate=$(jq -er .merge_commit_sha <<< "$info")
+            [[ $(gh api "repos/$GH_REPO/compare/$stable...$head" --jq .merge_base_commit.sha) == "$stable" ]]
+          fi
+          tree=$(gh api "repos/$GH_REPO/git/commits/$candidate" --jq .tree.sha)
+          printf 'version=%s\nbase=%s\nhead=%s\npr=%s\ncandidate=%s\ntree=%s\n' "$version" "$base" "$head" "$pr" "$candidate" "$tree" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
+    runs-on: windows-2022
+    timeout-minutes: 100
+    permissions:
+      contents: read
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          submodules: true
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.16.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.14
+      - name: Test and package the source build
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset HERDR_APP_RELEASE
+          rustup toolchain install 1.95.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.95.0
+          bun test scripts/settings.test.ts
+          bun test ./scripts/custom-update/update.test.js
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-install-windows.ps1
+          tests=(--bins)
+          for f in tests/*.rs; do
+            name=$(basename "$f" .rs)
+            if [[ $name != shot_pixels ]]; then tests+=(--test "$name"); fi
+          done
+          cargo test --locked -p herdr-app "${tests[@]}" --config "profile.dev.package.'*'.opt-level=0" --config 'profile.dev.package.herdr-shell.opt-level=0'
+          cargo clean --profile dev
+          cargo build --locked --release -p herdr-app
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-custom-release.ps1 -Binary target/release/herdr-app.exe
+          mkdir package
+          cp target/release/herdr-app.exe LICENSE THIRD-PARTY-NOTICES package/
+          cp assets/icons/herdr-ui-icon-clean.svg package/herdr-app.svg
+          [[ $(package/herdr-app.exe --version | tr -d '\r') == "herdr-app $VERSION" ]]
+          (cd package && 7z a -tzip ../herdr-custom-windows-x64.zip ./*)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-${{ github.run_attempt }}
+          path: herdr-custom-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-${{ github.run_attempt }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED: ${{ needs.prepare.outputs.base }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head }}
+          TREE: ${{ needs.prepare.outputs.tree }}
+          PR: ${{ needs.prepare.outputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ $(gh api "repos/$GH_REPO/commits/$BASE" --jq .sha) == "$EXPECTED" ]]
+          commit=$EXPECTED
+          if [[ $PR != 0 ]]; then
+            gh api "repos/$GH_REPO/pulls/$PR" | jq -e --arg base "$BASE" --arg sha "$EXPECTED" '.base.ref==$base and .base.sha==$sha and .state=="open"' >/dev/null
+            commit=$(gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=merge --jq 'select(.merged) | .sha')
+          fi
+          [[ -n $commit && $(gh api "repos/$GH_REPO/git/commits/$commit" --jq .tree.sha) == "$TREE" ]]
+          gh release create "custom-windows-v$VERSION" herdr-custom-windows-x64.zip --target "$commit" --latest=false --title "Herdr Windows v$VERSION (custom)" --notes "Windows x64 with cursor trail. Unsigned personal build from $commit."

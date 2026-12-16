@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "检查定制版更新", "command": "custom-update.check", "words": "herdr update windows check" }
+  ]
+}
