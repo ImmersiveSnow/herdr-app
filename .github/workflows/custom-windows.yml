@@ -150,4 +150,6 @@ jobs:
             commit=$(gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=merge --jq 'select(.merged) | .sha')
           fi
           [[ -n $commit && $(gh api "repos/$GH_REPO/git/commits/$commit" --jq .tree.sha) == "$TREE" ]]
-          gh release create "custom-windows-v$VERSION" herdr-custom-windows-x64.zip --target "$commit" --latest=false --title "Herdr Windows v$VERSION (custom)" --notes "Windows x64 with cursor trail. Unsigned personal build from $commit."
+          digest=$(sha256sum herdr-custom-windows-x64.zip | cut -d ' ' -f 1)
+          jq -n --arg version "$VERSION" --arg sha256 "$digest" '{version:$version, sha256:$sha256}' > herdr-custom-windows-x64.json
+          gh release create "custom-windows-v$VERSION" herdr-custom-windows-x64.zip herdr-custom-windows-x64.json --target "$commit" --latest --title "Herdr Windows v$VERSION (custom)" --notes "Windows x64 with cursor trail. Unsigned personal build from $commit."
