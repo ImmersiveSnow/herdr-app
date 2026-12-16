@@ -13,18 +13,13 @@ $destination = Join-Path $env:LOCALAPPDATA 'Programs\herdr-app'
 $exe = Join-Path $destination 'herdr-app.exe'
 $installed = Get-AppVersion $exe
 if (!$installed) { throw "No app found at $exe" }
-$releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=100" -TimeoutSec 20
-$release = $releases | Where-Object {
-    !$_.draft -and !$_.prerelease -and $_.tag_name -cmatch '^custom-windows-v[0-9]+\.[0-9]+\.[0-9]+$'
-} | Sort-Object { [version]($_.tag_name.Substring(16)) } -Descending | Select-Object -First 1
-if (!$release) { throw 'No published custom Windows release on the fork yet.' }
-$tag = $release.tag_name
-$version = [version]$tag.Substring(16)
-$assets = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
-$url = "https://github.com/$repo/releases/download/$tag/$name"
-if ($assets.Count -ne 1 -or $assets[0].browser_download_url -cne $url -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
-    throw 'Missing or invalid GitHub release asset or SHA-256.'
+$manifest = Invoke-RestMethod "https://github.com/$repo/releases/latest/download/herdr-custom-windows-x64.json" -TimeoutSec 20
+if ($manifest.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $manifest.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw 'Invalid custom Windows release manifest.'
 }
+$version = [version]$manifest.version
+$tag = "custom-windows-v$version"
+$url = "https://github.com/$repo/releases/download/$tag/$name"
 Write-Host "Custom release: v$version. Installed: $installed."
 if ($Check) { return }
 if ($ExpectedVersion -and $version -ne $ExpectedVersion) { throw 'Release changed. Check again before installing.' }
@@ -45,7 +40,7 @@ try {
     Write-Host "Downloading $tag from $repo ..."
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 300
-    if ((Get-BinaryHash $zip).Replace('-', '') -ne $assets[0].digest.Substring(7)) { throw 'Downloaded ZIP failed SHA-256 verification.' }
+    if ((Get-BinaryHash $zip).Replace('-', '') -ne $manifest.sha256) { throw 'Downloaded ZIP failed SHA-256 verification.' }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {

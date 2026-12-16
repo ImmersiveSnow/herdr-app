@@ -8,11 +8,7 @@ $original = $env:LOCALAPPDATA
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) "herdr-release-test-$([guid]::NewGuid().ToString('N'))"
 $client = "$PSScriptRoot\install-custom-release.ps1"
 function Invoke-RestMethod {
-    [pscustomobject]@{tag_name='v99.0.0'}
-    [pscustomobject]@{tag_name="custom-windows-v$v"; assets=@([pscustomobject]@{
-        name='herdr-custom-windows-x64.zip'; state='uploaded'; digest="sha256:$($mock.hash)"
-        browser_download_url="https://github.com/ImmersiveSnow/herdr-app/releases/download/custom-windows-v$v/herdr-custom-windows-x64.zip"
-    })}
+    [pscustomobject]@{ version = "$v"; sha256 = $mock.hash }
 }
 function Invoke-WebRequest($Uri, $OutFile, $TimeoutSec, [switch]$UseBasicParsing) {
     $mock.downloads++
