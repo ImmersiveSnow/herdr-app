@@ -75,6 +75,22 @@ syntect = { version = "5.3.0", default-features = false, features = [
     "default-syntaxes",
     "regex-fancy",
 ] }
+# HERDR: incremental AST syntax highlighting & folding for core languages (syntect fallback for others).
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-bash = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-yaml = "0.7"
+tree-sitter-powershell = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
 smol = "2"
 # Only to find the files an SVG image references; GPUI's version, which renders it.
 usvg = { version = "0.46", default-features = false }

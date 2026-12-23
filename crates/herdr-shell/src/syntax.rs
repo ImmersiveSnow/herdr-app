@@ -125,11 +125,21 @@ impl InputHighlighter for SyntectHighlighter {
     }
 }
 
+/// Creates the best available highlighter for `language`: incremental Tree-sitter for core
+/// languages, with Syntect as fallback for everything else (including Markdown and RST).
+pub(crate) fn create_highlighter(language: &str) -> Option<Box<dyn InputHighlighter>> {
+    if let Some(ts) = crate::ts_syntax::TreeSitterHighlighter::new(language) {
+        return Some(Box::new(ts));
+    }
+    SyntectHighlighter::new(language)
+        .map(|highlighter| Box::new(highlighter) as Box<dyn InputHighlighter>)
+}
+
 /// Turn the highlights overlapping `range` into gap-free style runs.
 ///
 /// `highlights` is ordered and non-overlapping, so the first candidate is found
 /// by binary search instead of scanning the whole document on every frame.
-fn resolve_styles(
+pub(crate) fn resolve_styles(
     highlights: &[(Range<usize>, &'static str)],
     range: &Range<usize>,
     resolver: &dyn HighlightStyleResolver,
@@ -304,6 +314,9 @@ impl HighlightStyleResolver for SyntaxStyles {
                     "function" => 0x61afef,
                     "type" => 0xe5c07b,
                     "operator" => 0x56b6c2,
+                    "tag" => 0xe06c75,
+                    "attribute" => 0xd19a66,
+                    "property" => 0x56b6c2,
                     // Unclassified identifiers and punctuation follow the theme foreground.
                     _ => return None,
                 };
